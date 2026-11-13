@@ -2,15 +2,36 @@ package usecase
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"image"
 	"image/png"
 	"testing"
 
+	domainSend "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/send"
+	"go.mau.fi/whatsmeow/types"
+
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLinkMessageTextPreservesExplicitBody(t *testing.T) {
+	body := "  Oferta\nhttps://a.example/1\nhttps://b.example/2\nhttps://c.example/3  "
+	assert.Equal(t, body, linkRequestText(domainSend.LinkRequest{Body: &body, Caption: "legado", Link: "https://a.example/1"}))
+	empty := ""
+	assert.Equal(t, "", linkRequestText(domainSend.LinkRequest{Body: &empty, Caption: "legado", Link: "https://a.example/1"}))
+	assert.Equal(t, "Confira\nhttps://a.example/1", linkRequestText(domainSend.LinkRequest{Caption: " Confira ", Link: "https://a.example/1"}))
+}
+
+func TestPreviewFallbackKeepsExactTextWhenMetadataUnavailable(t *testing.T) {
+	body := "  oferta\nhttps://example.com\n"
+	message, err := buildLinkPreviewMessage(context.Background(), nil, types.EmptyJID, body, "http://127.0.0.1:1/", "", true)
+	require.NoError(t, err)
+	assert.Equal(t, body, message.GetExtendedTextMessage().GetText())
+	_, err = buildLinkPreviewMessage(context.Background(), nil, types.EmptyJID, body, "http://127.0.0.1:1/", "invalid-base64", true)
+	require.Error(t, err)
+}
 
 func TestApplyCustomLinkPreviewImagePreservesPageMetadata(t *testing.T) {
 	var encoded bytes.Buffer

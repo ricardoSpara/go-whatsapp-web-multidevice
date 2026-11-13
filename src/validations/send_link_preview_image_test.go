@@ -33,3 +33,11 @@ func TestValidateSendLinkPreviewImageSize(t *testing.T) {
 		)
 	})
 }
+
+func TestValidateSendLinkAllowsExactBodyWithoutCaption(t *testing.T) {
+	body := "  Mensagem\nhttps://example.com  "
+	request := domainSend.LinkRequest{BaseRequest: domainSend.BaseRequest{Phone: "5511999999999"}, Link: "https://example.com", Body: &body}
+	assert.NoError(t, ValidateSendLink(context.Background(), request))
+	request.Body = nil
+	assert.Error(t, ValidateSendLink(context.Background(), request))
+}

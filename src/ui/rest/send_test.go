@@ -87,7 +87,7 @@ func TestSendLinkJSONBodyBindsCustomPreviewImage(t *testing.T) {
 	controller := Send{Service: stub}
 	app.Post("/send/link", controller.SendLink)
 
-	body := `{"phone":"5511999999999","link":"https://example.com","caption":"Confira","link_preview_image":"aGVsbG8="}`
+	body := `{"phone":"5511999999999","link":"https://example.com","caption":"Confira","body":"  Confira\nhttps://example.com  ","link_preview_image":"aGVsbG8="}`
 	req := httptest.NewRequest(http.MethodPost, "/send/link", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 
@@ -103,6 +103,9 @@ func TestSendLinkJSONBodyBindsCustomPreviewImage(t *testing.T) {
 	}
 	if got := stub.receivedRequest.LinkPreviewImage; got != "aGVsbG8=" {
 		t.Fatalf("LinkPreviewImage = %q, want the JSON field value", got)
+	}
+	if stub.receivedRequest.Body == nil || *stub.receivedRequest.Body != "  Confira\nhttps://example.com  " {
+		t.Fatalf("Body = %v, want exact message", stub.receivedRequest.Body)
 	}
 }
 

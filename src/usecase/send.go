@@ -1261,9 +1261,9 @@ func (service serviceSend) SendLink(ctx context.Context, request domainSend.Link
 		return response, err
 	}
 
-	messageText := buildLinkMessageText(request.Caption, request.Link)
+	messageText := linkRequestText(request)
 
-	msg, err := buildLinkPreviewMessage(ctx, client, dataWaRecipient, messageText, request.Link, request.LinkPreviewImage)
+	msg, err := buildLinkPreviewMessage(ctx, client, dataWaRecipient, messageText, request.Link, request.LinkPreviewImage, true)
 	if err != nil {
 		return response, err
 	}
@@ -1306,7 +1306,7 @@ func applyCustomLinkPreviewImage(metadata *utils.Metadata, source string) error 
 
 // buildLinkPreviewMessage builds an ExtendedTextMessage carrying a rich preview for link.
 // It is shared by SendLink and link-aware message edits.
-func buildLinkPreviewMessage(ctx context.Context, client *whatsmeow.Client, recipient types.JID, text, link, customPreviewImage string) (*waE2E.Message, error) {
+func buildLinkPreviewMessage(ctx context.Context, client *whatsmeow.Client, recipient types.JID, text, link, customPreviewImage string, fallbackOnMetadataError bool) (*waE2E.Message, error) {
 	var customPreview *utils.Metadata
 	if customPreviewImage != "" {
 		customPreview = &utils.Metadata{}
@@ -1317,6 +1317,9 @@ func buildLinkPreviewMessage(ctx context.Context, client *whatsmeow.Client, reci
 
 	metadata, err := utils.GetMetaDataFromURL(link)
 	if err != nil {
+		if fallbackOnMetadataError {
+			return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text)}}, nil
+		}
 		return nil, err
 	}
 	if customPreview != nil {
@@ -1361,6 +1364,13 @@ func buildLinkPreviewMessage(ctx context.Context, client *whatsmeow.Client, reci
 	}
 
 	return msg, nil
+}
+
+func linkRequestText(request domainSend.LinkRequest) string {
+	if request.Body != nil {
+		return *request.Body
+	}
+	return buildLinkMessageText(request.Caption, request.Link)
 }
 
 func buildLinkMessageText(caption, link string) string {
