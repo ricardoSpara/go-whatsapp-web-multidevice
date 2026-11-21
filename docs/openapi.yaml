@@ -1899,7 +1899,7 @@ paths:
                   description: Optional exact message text; when provided, no caption or link is appended. The link identifies the preview target.
                 link_preview_image:
                   type: string
-                  description: Optional base64 image or data:image/...;base64 URI that overrides the page Open Graph image. Maximum 10 MiB decoded and 4000 pixels on either side.
+                  description: Optional base64 image or data:image/...;base64 URI for a custom preview. GOWA uses a title from the message and skips fetching the linked page. Maximum 10 MiB decoded and 4000 pixels on either side.
                 is_forwarded:
                   type: boolean
                   example: false

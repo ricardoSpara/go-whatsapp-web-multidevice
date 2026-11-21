@@ -1,8 +1,7 @@
 # Custom image in a link preview
 
-`POST /send/link` can use an image supplied by the caller instead of the
-image found in the page's Open Graph metadata. The link still supplies its
-title and description.
+`POST /send/link` builds custom previews from the supplied image and the
+first nonempty line of the message without fetching the linked page.
 
 Use the optional `link_preview_image` field with either bare Base64 or a
 `data:image/...;base64,...` URI. The decoded image is limited to 10 MiB and

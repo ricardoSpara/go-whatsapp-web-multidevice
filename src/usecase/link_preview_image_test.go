@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	domainSend "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/send"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/pkg/utils"
@@ -31,6 +33,24 @@ func TestPreviewFallbackKeepsExactTextWhenMetadataUnavailable(t *testing.T) {
 	assert.Equal(t, body, message.GetExtendedTextMessage().GetText())
 	_, err = buildLinkPreviewMessage(context.Background(), nil, types.EmptyJID, body, "http://127.0.0.1:1/", "invalid-base64", true)
 	require.Error(t, err)
+}
+
+func TestCustomLinkPreviewDoesNotNeedPageMetadata(t *testing.T) {
+	const link = "http://127.0.0.1:1/oferta"
+	var encoded bytes.Buffer
+	require.NoError(t, png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 3, 2))))
+	imageBase64 := base64.StdEncoding.EncodeToString(encoded.Bytes())
+	disconnected := whatsmeow.NewClient(&store.Device{}, nil)
+	body := "  \n Oferta Shopee \r\nR$ 29\n" + link + "\nUse o cupom"
+
+	message, err := buildLinkPreviewMessage(t.Context(), disconnected, types.EmptyJID, body, link, imageBase64, true)
+	require.NoError(t, err)
+	preview := message.GetExtendedTextMessage()
+	require.NotNil(t, preview)
+	assert.Equal(t, body, preview.GetText())
+	assert.Equal(t, "Oferta Shopee", preview.GetTitle())
+	assert.Equal(t, link, preview.GetMatchedText())
+	assert.NotEmpty(t, preview.GetJPEGThumbnail())
 }
 
 func TestApplyCustomLinkPreviewImagePreservesPageMetadata(t *testing.T) {

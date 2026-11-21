@@ -11,6 +11,7 @@ import (
 	"math"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1307,26 +1308,34 @@ func applyCustomLinkPreviewImage(metadata *utils.Metadata, source string) error 
 // buildLinkPreviewMessage builds an ExtendedTextMessage carrying a rich preview for link.
 // It is shared by SendLink and link-aware message edits.
 func buildLinkPreviewMessage(ctx context.Context, client *whatsmeow.Client, recipient types.JID, text, link, customPreviewImage string, fallbackOnMetadataError bool) (*waE2E.Message, error) {
-	var customPreview *utils.Metadata
+	var metadata utils.Metadata
 	if customPreviewImage != "" {
-		customPreview = &utils.Metadata{}
-		if err := applyCustomLinkPreviewImage(customPreview, customPreviewImage); err != nil {
+		if err := applyCustomLinkPreviewImage(&metadata, customPreviewImage); err != nil {
 			return nil, pkgError.ValidationError(err.Error())
 		}
-	}
 
-	metadata, err := utils.GetMetaDataFromURL(link)
-	if err != nil {
-		if fallbackOnMetadataError {
-			return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text)}}, nil
+		title, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+		title = strings.TrimSpace(title)
+		if title == "" || title == link {
+			title = link
+			if target, err := url.Parse(link); err == nil && target.Hostname() != "" {
+				title = target.Hostname()
+			}
 		}
-		return nil, err
-	}
-	if customPreview != nil {
-		metadata.ImageThumb = customPreview.ImageThumb
-		metadata.JPEGThumb = customPreview.JPEGThumb
-		metadata.Width = customPreview.Width
-		metadata.Height = customPreview.Height
+		const maxTitleRunes = 60
+		if runes := []rune(title); len(runes) > maxTitleRunes {
+			title = string(runes[:maxTitleRunes])
+		}
+		metadata.Title = title
+	} else {
+		var err error
+		metadata, err = utils.GetMetaDataFromURL(link)
+		if err != nil {
+			if fallbackOnMetadataError {
+				return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text)}}, nil
+			}
+			return nil, err
+		}
 	}
 
 	if metadata.Width != nil && metadata.Height != nil {
