@@ -1893,7 +1893,13 @@ paths:
                 caption:
                   type: string
                   example: 'Halo ini contoh caption'
-                  description: Caption to send
+                  description: Caption to send with the link when body is omitted.
+                body:
+                  type: string
+                  description: Optional exact message text; when provided, no caption or link is appended. The link identifies the preview target.
+                link_preview_image:
+                  type: string
+                  description: Optional base64 image or data:image/...;base64 URI for a custom preview. GOWA uses a title from the message and skips fetching the linked page. Maximum 10 MiB decoded and 4000 pixels on either side.
                 is_forwarded:
                   type: boolean
                   example: false

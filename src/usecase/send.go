@@ -11,6 +11,7 @@ import (
 	"math"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1267,9 +1268,9 @@ func (service serviceSend) SendLink(ctx context.Context, request domainSend.Link
 		return response, err
 	}
 
-	messageText := buildLinkMessageText(request.Caption, request.Link)
+	messageText := linkRequestText(request)
 
-	msg, err := buildLinkPreviewMessage(ctx, client, dataWaRecipient, messageText, request.Link)
+	msg, err := buildLinkPreviewMessage(ctx, client, dataWaRecipient, messageText, request.Link, request.LinkPreviewImage, true)
 	if err != nil {
 		return response, err
 	}
@@ -1298,12 +1299,57 @@ func (service serviceSend) SendLink(ctx context.Context, request domainSend.Link
 	return response, nil
 }
 
+func applyCustomLinkPreviewImage(metadata *utils.Metadata, source string) error {
+	imageThumb, jpegThumb, width, height, err := utils.BuildLinkPreviewThumbnailsFromBase64(source)
+	if err != nil {
+		return err
+	}
+	metadata.ImageThumb = imageThumb
+	metadata.JPEGThumb = jpegThumb
+	metadata.Width = &width
+	metadata.Height = &height
+	return nil
+}
+
+func buildPreviewTitle(text, link string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	if link != "" {
+		line = strings.ReplaceAll(line, link, "")
+	}
+	title := strings.Join(strings.Fields(line), " ")
+	const maxTitleRunes = 60
+	if runes := []rune(title); len(runes) > maxTitleRunes {
+		return string(runes[:maxTitleRunes])
+	}
+	return title
+}
+
 // buildLinkPreviewMessage builds an ExtendedTextMessage carrying a rich preview for link.
 // It is shared by SendLink and link-aware message edits.
-func buildLinkPreviewMessage(ctx context.Context, client *whatsmeow.Client, recipient types.JID, text, link string) (*waE2E.Message, error) {
-	metadata, err := utils.GetMetaDataFromURL(link)
-	if err != nil {
-		return nil, err
+func buildLinkPreviewMessage(ctx context.Context, client *whatsmeow.Client, recipient types.JID, text, link, customPreviewImage string, fallbackOnMetadataError bool) (*waE2E.Message, error) {
+	var metadata utils.Metadata
+	if customPreviewImage != "" {
+		if err := applyCustomLinkPreviewImage(&metadata, customPreviewImage); err != nil {
+			return nil, pkgError.ValidationError(err.Error())
+		}
+
+		metadata.Title = buildPreviewTitle(text, link)
+		if metadata.Title == "" {
+			fallbackTitle := link
+			if target, err := url.Parse(link); err == nil && target.Hostname() != "" {
+				fallbackTitle = target.Hostname()
+			}
+			metadata.Title = buildPreviewTitle(fallbackTitle, "")
+		}
+	} else {
+		var err error
+		metadata, err = utils.GetMetaDataFromURL(link)
+		if err != nil {
+			if fallbackOnMetadataError {
+				return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text)}}, nil
+			}
+			return nil, err
+		}
 	}
 
 	if metadata.Width != nil && metadata.Height != nil {
@@ -1341,6 +1387,13 @@ func buildLinkPreviewMessage(ctx context.Context, client *whatsmeow.Client, reci
 	}
 
 	return msg, nil
+}
+
+func linkRequestText(request domainSend.LinkRequest) string {
+	if request.Body != nil {
+		return *request.Body
+	}
+	return buildLinkMessageText(request.Caption, request.Link)
 }
 
 func buildLinkMessageText(caption, link string) string {
