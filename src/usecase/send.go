@@ -3,6 +3,8 @@ package usecase
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,7 +36,9 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/valyala/fasthttp"
 	"go.mau.fi/whatsmeow"
+	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waStatusAttributions"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
@@ -619,6 +623,164 @@ func (service serviceSend) SendImage(ctx context.Context, request domainSend.Ima
 	response.MessageID = ts.ID
 	response.Status = fmt.Sprintf("Message sent to %s (server timestamp: %s)", request.BaseRequest.Phone, ts.Timestamp.String())
 	return response, nil
+}
+
+// SendGroupStatus posts a status only the members of one group can see.
+// WhatsApp exposes it as the groupStatusMessageV2 wrapper; whatsmeow has the
+// proto type but no helper, so the wrapper and the status context live here.
+// shortcut: the extra <meta> node follows the community wire recipe and can go
+// away if whatsmeow ever implements group status natively.
+func (service serviceSend) SendGroupStatus(ctx context.Context, request domainSend.GroupStatusRequest) (response domainSend.GenericResponse, err error) {
+	if err := validations.ValidateGroupStatus(ctx, request); err != nil {
+		return response, err
+	}
+
+	client := whatsapp.ClientFromContext(ctx)
+	if client == nil {
+		return response, pkgError.ErrWaCLI
+	}
+
+	groupJID, err := utils.ParseJID(request.GroupID)
+	if err != nil {
+		return response, pkgError.ValidationError(err.Error())
+	}
+	if groupJID.Server != types.GroupServer {
+		return response, pkgError.ValidationError("group_id must be a group JID ending in @g.us")
+	}
+
+	inner, content, err := service.buildGroupStatusContent(ctx, client, groupJID, request)
+	if err != nil {
+		return response, err
+	}
+
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return response, pkgError.InternalServerError("failed to generate group status secret")
+	}
+	inner.MessageContextInfo = &waE2E.MessageContextInfo{MessageSecret: secret}
+	wrapped := &waE2E.Message{
+		MessageContextInfo:   &waE2E.MessageContextInfo{MessageSecret: secret},
+		GroupStatusMessageV2: &waE2E.FutureProofMessage{Message: inner},
+	}
+
+	extra := whatsmeow.SendRequestExtra{
+		AdditionalNodes: &[]waBinary.Node{{
+			Tag: "meta",
+			Attrs: waBinary.Attrs{
+				"is_group_status": "true",
+				"origin":          "group_status",
+			},
+		}},
+	}
+	ts, err := service.wrapSendMessage(ctx, client, groupJID, wrapped, content, extra)
+	if err != nil {
+		return response, err
+	}
+
+	response.MessageID = ts.ID
+	response.Status = fmt.Sprintf("Group status sent to %s (server timestamp: %s)", groupJID.String(), ts.Timestamp.String())
+	return response, nil
+}
+
+func (service serviceSend) buildGroupStatusContent(ctx context.Context, client *whatsmeow.Client, groupJID types.JID, request domainSend.GroupStatusRequest) (*waE2E.Message, string, error) {
+	statusContext := func(sourceType waE2E.ContextInfo_StatusSourceType) *waE2E.ContextInfo {
+		return &waE2E.ContextInfo{
+			IsGroupStatus:    proto.Bool(true),
+			StatusSourceType: sourceType.Enum(),
+			StatusAttributions: []*waStatusAttributions.StatusAttribution{{
+				Type: waStatusAttributions.StatusAttribution_GROUP_STATUS.Enum(),
+			}},
+		}
+	}
+
+	if request.Image == nil && strings.TrimSpace(request.ImageBase64) == "" {
+		return &waE2E.Message{
+			ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+				Text:           proto.String(request.Text),
+				TextArgb:       proto.Uint32(0xFFFFFFFF),
+				BackgroundArgb: proto.Uint32(0xFF121212),
+				ContextInfo:    statusContext(waE2E.ContextInfo_TEXT),
+			},
+		}, request.Text, nil
+	}
+
+	data, err := groupStatusImageBytes(request)
+	if err != nil {
+		return nil, "", err
+	}
+
+	imageName := fiberUtils.UUIDv4() + ".jpg"
+	imagePath := filepath.Join(config.PathSendItems, imageName)
+	thumbnailPath := filepath.Join(config.PathSendItems, "thumbnails-"+imageName)
+	defer func() { _ = utils.RemoveFile(0, imagePath, thumbnailPath) }()
+
+	if err := os.WriteFile(imagePath, data, 0644); err != nil {
+		return nil, "", pkgError.InternalServerError("failed to save group status image")
+	}
+	srcImage, err := openImageForSend(imagePath, false)
+	if err != nil {
+		return nil, "", pkgError.InternalServerError(fmt.Sprintf("failed to decode group status image: %v", err))
+	}
+	if err := imaging.Save(utils.FitThumbnail(srcImage), thumbnailPath); err != nil {
+		return nil, "", pkgError.InternalServerError("failed to generate group status thumbnail")
+	}
+	thumbnail, err := os.ReadFile(thumbnailPath)
+	if err != nil {
+		return nil, "", pkgError.InternalServerError("failed to read group status thumbnail")
+	}
+	imageConfig, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, "", pkgError.ValidationError("image is not a supported image file")
+	}
+	uploaded, err := service.uploadMedia(ctx, client, whatsmeow.MediaImage, data, groupJID)
+	if err != nil {
+		return nil, "", err
+	}
+
+	caption := request.Caption
+	if strings.TrimSpace(caption) == "" {
+		caption = request.Text
+	}
+
+	return &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+		JPEGThumbnail: thumbnail,
+		Caption:       proto.String(caption),
+		URL:           proto.String(uploaded.URL),
+		DirectPath:    proto.String(uploaded.DirectPath),
+		MediaKey:      uploaded.MediaKey,
+		Mimetype:      proto.String(http.DetectContentType(data)),
+		FileEncSHA256: uploaded.FileEncSHA256,
+		FileSHA256:    uploaded.FileSHA256,
+		FileLength:    proto.Uint64(uint64(len(data))),
+		Width:         proto.Uint32(uint32(imageConfig.Width)),
+		Height:        proto.Uint32(uint32(imageConfig.Height)),
+		ContextInfo:   statusContext(waE2E.ContextInfo_IMAGE),
+	}}, caption, nil
+}
+
+func groupStatusImageBytes(request domainSend.GroupStatusRequest) ([]byte, error) {
+	if request.Image != nil {
+		if !strings.HasPrefix(request.Image.Header.Get("Content-Type"), "image/") {
+			return nil, pkgError.ValidationError("image must be an image file")
+		}
+		data := helpers.MultipartFormFileHeaderToBytes(request.Image)
+		if len(data) == 0 {
+			return nil, pkgError.ValidationError("image is empty")
+		}
+		return data, nil
+	}
+
+	raw := strings.TrimSpace(request.ImageBase64)
+	if strings.HasPrefix(raw, "data:") {
+		if comma := strings.IndexByte(raw, ','); comma >= 0 {
+			raw = raw[comma+1:]
+		}
+	}
+	data, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil || len(data) == 0 {
+		return nil, pkgError.ValidationError("image_base64 is not valid base64")
+	}
+	return data, nil
 }
 
 func (service serviceSend) SendFile(ctx context.Context, request domainSend.FileRequest) (response domainSend.GenericResponse, err error) {

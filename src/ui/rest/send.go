@@ -14,6 +14,7 @@ type Send struct {
 func InitRestSend(app fiber.Router, service domainSend.ISendUsecase) Send {
 	rest := Send{Service: service}
 	app.Post("/send/message", rest.SendText)
+	app.Post("/send/group-status", rest.SendGroupStatus)
 	app.Post("/send/interactive", rest.SendInteractive)
 	app.Post("/send/image", rest.SendImage)
 	app.Post("/send/file", rest.SendFile)
@@ -47,6 +48,26 @@ func (controller *Send) SendText(c fiber.Ctx) error {
 	utils.SanitizePhone(&request.Phone)
 
 	response, err := controller.Service.SendText(whatsapp.ContextWithDevice(c.Context(), getDeviceFromCtx(c)), request)
+	utils.PanicIfNeeded(err)
+
+	return c.JSON(utils.ResponseData{
+		Status:  200,
+		Code:    "SUCCESS",
+		Message: response.Status,
+		Results: response,
+	})
+}
+
+func (controller *Send) SendGroupStatus(c fiber.Ctx) error {
+	var request domainSend.GroupStatusRequest
+	err := c.Bind().Body(&request)
+	utils.PanicIfNeeded(err)
+
+	if image, errFile := c.FormFile("image"); errFile == nil {
+		request.Image = image
+	}
+
+	response, err := controller.Service.SendGroupStatus(whatsapp.ContextWithDevice(c.Context(), getDeviceFromCtx(c)), request)
 	utils.PanicIfNeeded(err)
 
 	return c.JSON(utils.ResponseData{

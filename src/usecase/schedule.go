@@ -881,6 +881,9 @@ func (s *scheduledSendService) SendText(ctx context.Context, req domainSend.Mess
 	}
 	return s.scheduler.Create(ctx, "text", req.Phone, req.Message, req.ScheduleOptions, req, nil)
 }
+func (s *scheduledSendService) SendGroupStatus(ctx context.Context, req domainSend.GroupStatusRequest) (domainSend.GenericResponse, error) {
+	return s.base.SendGroupStatus(ctx, req)
+}
 func (s *scheduledSendService) SendImage(ctx context.Context, req domainSend.ImageRequest) (domainSend.GenericResponse, error) {
 	if !req.IsScheduled() {
 		return s.base.SendImage(ctx, req)

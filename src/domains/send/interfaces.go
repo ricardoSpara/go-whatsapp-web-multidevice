@@ -18,6 +18,11 @@ type IMediaSender interface {
 	SendSticker(ctx context.Context, request StickerRequest) (response GenericResponse, err error)
 }
 
+// IGroupStatusSender posts statuses visible only inside a single group.
+type IGroupStatusSender interface {
+	SendGroupStatus(ctx context.Context, request GroupStatusRequest) (response GenericResponse, err error)
+}
+
 // IInteractionSender handles interaction message sending operations
 type IInteractionSender interface {
 	SendInteractive(ctx context.Context, request InteractiveRequest) (response GenericResponse, err error)
@@ -42,6 +47,7 @@ type IForwardSender interface {
 type ISendUsecase interface {
 	ITextSender
 	IMediaSender
+	IGroupStatusSender
 	IInteractionSender
 	IPresenceSender
 	IForwardSender

@@ -553,6 +553,20 @@ func ValidateSendChatPresence(ctx context.Context, request domainSend.ChatPresen
 	return nil
 }
 
+func ValidateGroupStatus(ctx context.Context, request domainSend.GroupStatusRequest) error {
+	groupID := strings.TrimSpace(request.GroupID)
+	if groupID == "" {
+		return pkgError.ValidationError("group_id cannot be empty")
+	}
+	if !strings.HasSuffix(groupID, "@g.us") {
+		return pkgError.ValidationError("group_id must be a group JID ending in @g.us")
+	}
+	if strings.TrimSpace(request.Text) == "" && request.Image == nil && strings.TrimSpace(request.ImageBase64) == "" {
+		return pkgError.ValidationError("provide text, image, or image_base64")
+	}
+	return nil
+}
+
 func ValidateForwardMessage(ctx context.Context, request domainSend.ForwardRequest) error {
 	err := validation.ValidateStructWithContext(ctx, &request,
 		validation.Field(&request.MessageID, validation.Required),
